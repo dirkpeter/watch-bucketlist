@@ -1,0 +1,26 @@
+{
+    "name": "dirkpeter/flimmer",
+    "description": "Flimmer – shared watchlist PWA (backend)",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.4",
+        "ext-curl": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*"
+    },
+    "autoload": {
+        "classmap": [
+            "app/src/"
+        ]
+    },
+    "config": {
+        "platform": {
+            "php": "8.4.0"
+        },
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}

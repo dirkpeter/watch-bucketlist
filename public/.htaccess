@@ -1,0 +1,38 @@
+# Second layer only: config.php lives outside the docroot. nginx serves
+# existing static files itself and ignores these rules (see wiki "Server und Hosting").
+
+Options -Indexes
+
+# Security headers for everything Apache delivers: the app paths
+# (SPA fallback), the API and PHP. Files nginx serves itself do not get them
+# unless "Intelligente Bearbeitung statischer Dateien" is off (Paul wiki "Server und Hosting").
+# The HTML carries its Content Security Policy as <meta> in any case.
+<IfModule mod_headers.c>
+    Header always set Strict-Transport-Security "max-age=31536000"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "no-referrer"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+</IfModule>
+
+# Hidden files in any folder (.htaccess, .env, …), except the Let's Encrypt challenge folder
+RedirectMatch 404 "/\.(?!well-known/)"
+
+# Fallback folder for config.php if the folder above the docroot is not writable
+RedirectMatch 404 "^/_private(/|$)"
+
+# Never deliver PHP source or config backups as text
+<FilesMatch "\.(php\.tmp|bak|orig|sql|lock|md)$">
+    Require all denied
+</FilesMatch>
+
+# App paths (/liste, /titel/12, /einstellungen, …) belong to the app: serve
+# index.html for every path that is no file, has no file extension and is not
+# below /api/ (own front controller), /_private or a hidden folder.
+RewriteEngine On
+RewriteCond %{REQUEST_URI} !^/(api|_private)(/|$)
+RewriteCond %{REQUEST_URI} !(^|/)\.
+RewriteCond %{REQUEST_URI} !\.[A-Za-z0-9]+$
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.html [L]

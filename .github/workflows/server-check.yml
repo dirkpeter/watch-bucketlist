@@ -1,0 +1,97 @@
+# Manual server check: uploads tools/server-check/test.php under a random
+# name with the DB credentials and a one-time token filled in, calls it once,
+# prints the JSON report and deletes the file again (also on failure).
+name: Server check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # The FTP TLS certificate is issued for ae88b.netcup.net only.
+      FTP_HOST: ae88b.netcup.net
+      REMOTE_DIR: /httpdocs
+      BASE_URL: https://flimmer.dirk-peter.de
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lftp
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      - name: Build check file
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASS: ${{ secrets.DB_PASS }}
+        run: |
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          name="check-$(openssl rand -hex 8).php"
+          echo "CHECK_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CHECK_NAME=$name" >> "$GITHUB_ENV"
+          mkdir -p out
+          CHECK_TOKEN="$token" php -r '
+            $cfg = [
+              "token_hash" => hash("sha256", getenv("CHECK_TOKEN")),
+              "db" => [
+                "host" => getenv("DB_HOST") ?: "localhost",
+                "name" => getenv("DB_NAME"),
+                "user" => getenv("DB_USER"),
+                "pass" => getenv("DB_PASS"),
+              ],
+            ];
+            $src = file_get_contents("tools/server-check/test.php");
+            $out = str_replace("/*CONFIG*/ []", var_export($cfg, true), $src, $n);
+            if ($n !== 1) { fwrite(STDERR, "placeholder not found\n"); exit(1); }
+            file_put_contents("out/check.php", $out);
+          '
+          php -l out/check.php
+
+      - name: Upload check file
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASS }}
+        run: |
+          lftp -u "$FTP_USER" --env-password "ftp://$FTP_HOST" -e "
+            set ftp:ssl-force true; set ftp:ssl-protect-data true;
+            set ssl:verify-certificate true; set net:timeout 20; set net:max-retries 2;
+            put out/check.php -o $REMOTE_DIR/$CHECK_NAME;
+            bye
+          "
+
+      - name: Run check
+        run: |
+          status=$(curl -4 -sS --max-time 30 -w '%{http_code}' \
+            -H "X-Check-Token: $CHECK_TOKEN" \
+            -H "X-Real-IP: 192.0.2.1" -H "X-Forwarded-For: 192.0.2.1" \
+            "$BASE_URL/$CHECK_NAME" -o report.json)
+          echo "HTTP $status"
+          if [ "$status" != 200 ]; then head -c 2000 report.json; exit 1; fi
+          jq . report.json
+          # Does the server see the real client address, also when the client sends fake
+          # proxy headers (192.0.2.1 above)? The check runs over IPv4.
+          runner_ip=$(curl -4 -sS --max-time 10 https://api.ipify.org || echo unknown)
+          seen_ip=$(jq -r '.client_ip.remote_addr' report.json)
+          echo "Runner IPv4: $runner_ip, REMOTE_ADDR on the server: $seen_ip"
+          if [ "$runner_ip" = "$seen_ip" ]; then echo "Client IP: OK"; else echo "::warning::REMOTE_ADDR is not the client address"; fi
+
+      - name: Delete check file
+        if: always()
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASS }}
+        run: |
+          [ -n "${CHECK_NAME:-}" ] || exit 0
+          lftp -u "$FTP_USER" --env-password "ftp://$FTP_HOST" -e "
+            set ftp:ssl-force true; set ftp:ssl-protect-data true;
+            set ssl:verify-certificate true; set net:timeout 20; set net:max-retries 2;
+            rm -f $REMOTE_DIR/$CHECK_NAME;
+            bye
+          "

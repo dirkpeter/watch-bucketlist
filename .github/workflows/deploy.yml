@@ -1,0 +1,288 @@
+# Test, build and deploy to https://flimmer.dirk-peter.de.
+#
+# Layout on the server (FTP root = flimmer.dirk-peter.de/):
+#   /httpdocs  ← public/ + dist/ (Vite build)   synced with deletions
+#   /app       ← app/                           synced with deletions
+#   /vendor    ← Composer packages (no dev)      synced with deletions
+#   /config.php                                 never touched
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      migrate:
+        description: Apply pending database migrations after the upload
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Production runs 8.5; the code stays compatible with 8.4.
+        php: ['8.4', '8.5']
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: flimmer_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, openssl, mbstring, curl
+          coverage: none
+          tools: composer
+
+      - run: composer validate --strict
+      - run: composer install --no-interaction --no-progress
+
+      - name: Lint PHP
+        run: find app public tests tools -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+
+      - name: Run tests
+        env:
+          FLIMMER_TEST_DB_HOST: 127.0.0.1
+          FLIMMER_TEST_DB_PORT: 3306
+          FLIMMER_TEST_DB_NAME: flimmer_test
+          FLIMMER_TEST_DB_USER: root
+          FLIMMER_TEST_DB_PASS: root
+        run: php tests/run.php
+
+  build:
+    name: Build frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  # Until the server is set up (wiki "Server und Hosting"), the FTP secrets are
+  # missing: tests and build still run, the upload is skipped with a notice.
+  gate:
+    name: Check deploy secrets
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASS: ${{ secrets.FTP_PASS }}
+        run: |
+          if [ -n "$FTP_USER" ] && [ -n "$FTP_PASS" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::FTP_USER/FTP_PASS not set: deploy skipped (wiki 'Server und Hosting')."
+          fi
+
+  deploy:
+    name: Deploy
+    needs: [test, build, gate]
+    if: github.ref == 'refs/heads/main' && needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The FTP TLS certificate is issued for ae88b.netcup.net only.
+      FTP_HOST: ae88b.netcup.net
+      APP_URL: https://flimmer.dirk-peter.de
+      # API paths that must answer 401 without a session (smoke test).
+      PROTECTED: ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer
+
+      - name: Install production dependencies
+        run: composer install --no-dev --no-interaction --no-progress --classmap-authoritative
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Assemble release
+        run: |
+          mkdir -p release/httpdocs
+          cp -a public/. release/httpdocs/
+          cp -a dist/. release/httpdocs/
+          cp -a app release/app
+          cp -a vendor release/vendor
+          echo "${GITHUB_SHA::7}" > release/app/VERSION
+          find release -type f | sed 's|^release/||' | sort
+
+      - name: Install lftp
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      # Order: libraries and app code first, docroot last, so new entry points
+      # never run against old code. Excluded from deletion in httpdocs: the
+      # Let's Encrypt folder and the private fallback folder of setup.php.
+      - name: Upload
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASS }}
+        run: |
+          lftp -u "$FTP_USER" --env-password "ftp://$FTP_HOST" -e "
+            set ftp:ssl-force true;
+            set ftp:ssl-protect-data true;
+            set ssl:verify-certificate true;
+            set ftp:list-options -a;
+            set net:timeout 20;
+            set net:max-retries 3;
+            mirror --reverse --delete --parallel=4 --verbose=1 release/vendor /vendor;
+            mirror --reverse --delete --parallel=4 --verbose=1 release/app /app;
+            mirror --reverse --delete --parallel=4 --verbose=1 -x '^\.well-known/' -x '^_private/' release/httpdocs /httpdocs;
+            bye
+          "
+
+      # Optional (manual runs only): apply pending migrations through a one-time
+      # script with a random name and token, deleted again in the next step.
+      - name: Migrate database
+        if: inputs.migrate
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASS }}
+        run: |
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          name="migrate-$(openssl rand -hex 8).php"
+          echo "MIGRATE_NAME=$name" >> "$GITHUB_ENV"
+          mkdir -p out
+          TOKEN_HASH=$(printf %s "$token" | sha256sum | cut -d' ' -f1) php -r '
+            $src = file_get_contents("tools/migrate/run.php");
+            $out = str_replace("/*TOKEN_HASH*/ \x27\x27", var_export(getenv("TOKEN_HASH"), true), $src, $n);
+            if ($n !== 1) { fwrite(STDERR, "placeholder not found\n"); exit(1); }
+            file_put_contents("out/migrate.php", $out);
+          '
+          php -l out/migrate.php
+          lftp -u "$FTP_USER" --env-password "ftp://$FTP_HOST" -e "
+            set ftp:ssl-force true; set ftp:ssl-protect-data true;
+            set ssl:verify-certificate true; set net:timeout 20; set net:max-retries 2;
+            put out/migrate.php -o /httpdocs/$name;
+            bye
+          "
+          status=$(curl -sS --max-time 120 -w '%{http_code}' -H "X-Migrate-Token: $token" \
+            "$APP_URL/$name" -o migrate.json)
+          echo "HTTP $status"
+          cat migrate.json; echo
+          [ "$status" = 200 ] || exit 1
+          echo "Migrations: $(jq -c . migrate.json)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete migration script
+        if: always() && inputs.migrate
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASS }}
+        run: |
+          [ -n "${MIGRATE_NAME:-}" ] || exit 0
+          lftp -u "$FTP_USER" --env-password "ftp://$FTP_HOST" -e "
+            set ftp:ssl-force true; set ftp:ssl-protect-data true;
+            set ssl:verify-certificate true; set net:timeout 20; set net:max-retries 2;
+            rm -f /httpdocs/$MIGRATE_NAME;
+            bye
+          " || echo "Already gone (the script deletes itself)."
+
+      - name: Smoke test
+        run: |
+          version=$(cat release/app/VERSION)
+          page=$(curl -sS --fail --max-time 30 "$APP_URL/")
+          grep -q '<title>Flimmer</title>' <<<"$page" || { echo "Start page is not the app"; exit 1; }
+          # App paths load the app (SPA fallback), the manifest is there.
+          page=$(curl -sS --fail --max-time 30 "$APP_URL/einstellungen")
+          grep -q '<title>Flimmer</title>' <<<"$page" || { echo "App path does not load the app"; exit 1; }
+          [ "$(curl -sS --fail --max-time 30 "$APP_URL/manifest.webmanifest" | jq -r .name)" = Flimmer ] || { echo "Manifest missing"; exit 1; }
+          s=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$APP_URL/assets/does-not-exist.js")
+          [ "$s" = 404 ] || { echo "Missing assets must be 404, got $s"; exit 1; }
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$APP_URL/setup.php")
+          case "$status" in
+            200|403) echo "setup.php: HTTP $status" ;;
+            *) echo "setup.php: unexpected HTTP $status"; exit 1 ;;
+          esac
+          # Private files must not be served. A 200 is fine only if it is the app
+          # shell (the SPA fallback answers paths without extension, e.g. app/VERSION).
+          for path in config.php app/VERSION vendor/autoload.php _private/config.php .htaccess api/.htaccess; do
+            s=$(curl -sS -o body.txt -w '%{http_code}' --max-time 30 "$APP_URL/$path")
+            if [ "$s" = 404 ] || [ "$s" = 403 ]; then continue; fi
+            if [ "$s" = 200 ] && grep -q '<title>Flimmer</title>' body.txt && ! grep -q "$version" body.txt; then continue; fi
+            echo "$path is reachable (HTTP $s)"; exit 1
+          done
+
+          # API: health answers with this release and a working database.
+          health=$(curl -sS --max-time 30 "$APP_URL/api/health")
+          echo "api/health: $health"
+          [ "$(jq -r .version <<<"$health")" = "$version" ] || { echo "API does not serve release $version"; exit 1; }
+          [ "$(jq -r .database <<<"$health")" = ok ] || { echo "API cannot reach the database"; exit 1; }
+          if [ "$(jq -r .status <<<"$health")" = migrations_pending ]; then
+            msg="Migrations pending: run Deploy manually with 'migrate' ticked, or app/bin/migrate.php in Plesk (Geplante Aufgaben → Jetzt ausführen)."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$(jq -r .tmdb <<<"$health")" != configured ]; then
+            msg="No TMDB token in config.php: search will not work (wiki 'Titel und Suche')."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Unknown API paths answer in the JSON error format.
+          code=$(curl -sS --max-time 30 "$APP_URL/api/does-not-exist" | jq -r .error.code)
+          [ "$code" = not_found ] || { echo "api/does-not-exist: unexpected answer"; exit 1; }
+          # Protected endpoints refuse requests without a session (list grows with the work packages).
+          for path in $PROTECTED; do
+            code=$(curl -sS --max-time 30 "$APP_URL/api/$path" | jq -r .error.code)
+            [ "$code" = not_authenticated ] || { echo "api/$path answers without login"; exit 1; }
+          done
+
+          # Security: the HTML carries its Content Security Policy; the HTTP
+          # headers come from httpdocs/.htaccess. Missing ones are a warning.
+          grep -q 'http-equiv="Content-Security-Policy"' <<<"$(curl -sS --max-time 30 "$APP_URL/")" || { echo "Start page has no Content Security Policy"; exit 1; }
+          headers=$(curl -sS -I --max-time 30 "$APP_URL/")
+          missing=""
+          for h in Strict-Transport-Security X-Content-Type-Options X-Frame-Options Referrer-Policy; do
+            grep -qi "^$h:" <<<"$headers" || missing="$missing $h"
+          done
+          if [ -n "$missing" ]; then
+            msg="Security headers missing:$missing (see Paul wiki 'Deploy und Wartung', Sicherheits-Header)."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "Deployed $version" >> "$GITHUB_STEP_SUMMARY"

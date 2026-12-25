@@ -1,0 +1,5 @@
+# Route every path below /api/ that is not an existing file to index.php.
+# nginx passes requests for non-existing files on to Apache, so this applies.
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L,QSA]

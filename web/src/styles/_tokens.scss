@@ -1,0 +1,24 @@
+// Placeholder tokens until the design session delivers the retro-futurism
+// design (wiki "Design"). Names stay; values will change.
+
+:root {
+  --color-bg: #14121f;
+  --color-surface: #1f1b30;
+  --color-text: #f4efe6;
+  --color-muted: #a69fb8;
+  --color-accent: #ffb347;
+  --color-accent-2: #5ee7df;
+  --color-danger: #ff6b6b;
+
+  --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --radius-m: 14px;
+  --space-m: 16px;
+  --space-l: 28px;
+}
+
+:root[data-theme='light'] {
+  --color-bg: #f7f2e8;
+  --color-surface: #fffaf0;
+  --color-text: #1f1b30;
+  --color-muted: #6a6380;
+}
