@@ -75,11 +75,11 @@ function test_db(): PDO
     ]);
 }
 
-/** Drops all tables of the test database. */
+/** Drops the app's tables (flimmer_*) of the test database; tables of other apps stay. */
 function reset_test_db(PDO $pdo): void
 {
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
-    foreach ($pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
+    foreach ($pdo->query("SHOW TABLES LIKE 'flimmer\\_%'")->fetchAll(PDO::FETCH_COLUMN) as $table) {
         $pdo->exec('DROP TABLE `' . str_replace('`', '``', $table) . '`');
     }
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');

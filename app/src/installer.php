@@ -249,18 +249,18 @@ final class Installer
      */
     private function createFirstUser(PDO $pdo, string $username, string $password): bool
     {
-        if ((int) $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() > 0) {
+        if ((int) $pdo->query('SELECT COUNT(*) FROM flimmer_users')->fetchColumn() > 0) {
             return false;
         }
 
         $pdo->beginTransaction();
-        $pdo->prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, 1)')
+        $pdo->prepare('INSERT INTO flimmer_users (username, password_hash, is_admin) VALUES (?, ?, 1)')
             ->execute([$username, Users::hash($password)]);
         $userId = (int) $pdo->lastInsertId();
-        $pdo->prepare('INSERT INTO lists (name, created_by) VALUES (?, ?)')
+        $pdo->prepare('INSERT INTO flimmer_lists (name, created_by) VALUES (?, ?)')
             ->execute([self::FIRST_LIST_NAME, $userId]);
         $listId = (int) $pdo->lastInsertId();
-        $pdo->prepare("INSERT INTO list_members (list_id, user_id, role) VALUES (?, ?, 'owner')")
+        $pdo->prepare("INSERT INTO flimmer_list_members (list_id, user_id, role) VALUES (?, ?, 'owner')")
             ->execute([$listId, $userId]);
         $pdo->commit();
 

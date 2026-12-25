@@ -9,7 +9,8 @@ use RuntimeException;
 
 /**
  * Applies the numbered SQL files in app/migrations (001_name.sql, 002_…) in
- * order and records each one in schema_version.
+ * order and records each one in flimmer_schema_version (prefixed: the
+ * database is shared with Paul, which has its own schema_version).
  *
  * MySQL commits DDL statements immediately, so a migration that fails halfway
  * cannot be rolled back. Keep each file small and never edit an applied one;
@@ -17,6 +18,8 @@ use RuntimeException;
  */
 final class Migrator
 {
+    public const string VERSION_TABLE = 'flimmer_schema_version';
+
     private const string FILE_PATTERN = '/^(\d{3})_([a-z0-9_]+)\.sql$/';
 
     public function __construct(
@@ -48,7 +51,7 @@ final class Migrator
     {
         $this->ensureVersionTable();
 
-        return (int) $this->pdo->query('SELECT COALESCE(MAX(version), 0) FROM schema_version')->fetchColumn();
+        return (int) $this->pdo->query('SELECT COALESCE(MAX(version), 0) FROM ' . self::VERSION_TABLE)->fetchColumn();
     }
 
     /** @return list<array{version: int, name: string, file: string}> */
@@ -89,7 +92,7 @@ final class Migrator
             }
 
             $this->pdo
-                ->prepare('INSERT INTO schema_version (version, name) VALUES (?, ?)')
+                ->prepare('INSERT INTO ' . self::VERSION_TABLE . ' (version, name) VALUES (?, ?)')
                 ->execute([$migration['version'], $migration['name']]);
             $applied[] = sprintf('%03d_%s', $migration['version'], $migration['name']);
         }
@@ -141,7 +144,7 @@ final class Migrator
     private function ensureVersionTable(): void
     {
         $this->pdo->exec(sprintf(
-            'CREATE TABLE IF NOT EXISTS schema_version (
+            'CREATE TABLE IF NOT EXISTS ' . self::VERSION_TABLE . ' (
                 version INT UNSIGNED NOT NULL PRIMARY KEY,
                 name VARCHAR(190) NOT NULL,
                 applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

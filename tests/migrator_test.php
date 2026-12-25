@@ -53,7 +53,8 @@ return [
 
         $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
         foreach (['users', 'sessions', 'rate_limits', 'security_events', 'lists', 'list_members', 'invites',
-                     'settings', 'schema_version'] as $table) {
+                     'settings', 'schema_version'] as $name) {
+            $table = 'flimmer_' . $name;
             assert_true(in_array($table, $tables, true), "table $table missing");
         }
     },
@@ -63,23 +64,53 @@ return [
         reset_test_db($pdo);
         (new Migrator($pdo, Paths::detect()->migrations()))->migrate();
 
-        $pdo->exec("INSERT INTO users (username, password_hash) VALUES ('dirk', 'x')");
+        $pdo->exec("INSERT INTO flimmer_users (username, password_hash) VALUES ('dirk', 'x')");
         $userId = (int) $pdo->lastInsertId();
-        $pdo->exec("INSERT INTO lists (name, created_by) VALUES ('Filmabend 🍿 Ä', $userId)");
+        $pdo->exec("INSERT INTO flimmer_lists (name, created_by) VALUES ('Filmabend 🍿 Ä', $userId)");
         $listId = (int) $pdo->lastInsertId();
-        assert_same('Filmabend 🍿 Ä', $pdo->query("SELECT name FROM lists WHERE id = $listId")->fetchColumn());
+        assert_same('Filmabend 🍿 Ä', $pdo->query("SELECT name FROM flimmer_lists WHERE id = $listId")->fetchColumn());
 
         // Names compare case-insensitively.
-        assert_throws(PDOException::class, fn () => $pdo->exec("INSERT INTO users (username, password_hash) VALUES ('DIRK', 'x')"), 'duplicate name:');
+        assert_throws(PDOException::class, fn () => $pdo->exec("INSERT INTO flimmer_users (username, password_hash) VALUES ('DIRK', 'x')"), 'duplicate name:');
         assert_throws(PDOException::class, fn () => $pdo->exec(
-            "INSERT INTO list_members (list_id, user_id, role) VALUES ($listId, $userId, 'viewer')",
+            "INSERT INTO flimmer_list_members (list_id, user_id, role) VALUES ($listId, $userId, 'viewer')",
         ), 'unknown role:');
 
-        $pdo->exec("INSERT INTO list_members (list_id, user_id, role) VALUES ($listId, $userId, 'owner')");
-        $pdo->exec("DELETE FROM users WHERE id = $userId");
-        assert_same(0, (int) $pdo->query('SELECT COUNT(*) FROM list_members')->fetchColumn(), 'membership left');
-        assert_same(null, $pdo->query("SELECT created_by FROM lists WHERE id = $listId")->fetchColumn(), 'created_by kept');
+        $pdo->exec("INSERT INTO flimmer_list_members (list_id, user_id, role) VALUES ($listId, $userId, 'owner')");
+        $pdo->exec("DELETE FROM flimmer_users WHERE id = $userId");
+        assert_same(0, (int) $pdo->query('SELECT COUNT(*) FROM flimmer_list_members')->fetchColumn(), 'membership left');
+        assert_same(null, $pdo->query("SELECT created_by FROM flimmer_lists WHERE id = $listId")->fetchColumn(), 'created_by kept');
 
         assert_same('+00:00', $pdo->query('SELECT @@session.time_zone')->fetchColumn());
+    },
+    'shares a database with Paul without touching its tables' => function (): void {
+        $pdo = test_db();
+        reset_test_db($pdo);
+        // Paul's names (no prefix) as they exist in the shared database.
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $pdo->exec('DROP TABLE IF EXISTS sessions, users, schema_version');
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        $pdo->exec('CREATE TABLE users (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, username VARCHAR(50) NOT NULL)');
+        $pdo->exec('CREATE TABLE sessions (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id INT UNSIGNED NOT NULL,
+            CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE)');
+        $pdo->exec('CREATE TABLE schema_version (version INT UNSIGNED NOT NULL PRIMARY KEY, name VARCHAR(190) NOT NULL)');
+        $pdo->exec("INSERT INTO users (username) VALUES ('paul-dirk')");
+        $pdo->exec("INSERT INTO schema_version VALUES (11, 'ip_blocks_and_devices')");
+
+        try {
+            $migrator = new Migrator($pdo, Paths::detect()->migrations());
+            assert_same(0, $migrator->currentVersion(), "Paul's schema_version counted:");
+            assert_true($migrator->migrate() !== []);
+            assert_same(1, (int) $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn(), "Paul's users changed");
+            assert_same(11, (int) $pdo->query('SELECT MAX(version) FROM schema_version')->fetchColumn(), "Paul's schema_version changed");
+
+            // Every table Flimmer created carries the prefix.
+            $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+            assert_same(['schema_version', 'sessions', 'users'], array_values(array_filter($tables, static fn (string $t): bool => !str_starts_with($t, 'flimmer_'))));
+        } finally {
+            $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+            $pdo->exec('DROP TABLE IF EXISTS sessions, users, schema_version');
+            $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        }
     },
 ];
