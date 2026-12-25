@@ -1,0 +1,4 @@
+# Wiki pages imported into every session besides Home.md (one name or glob per line).
+# Home.md is the index (status + one line per page saying when to read it); list
+# only pages every session needs. All other pages are read on demand.
+Konventionen.md

@@ -1,0 +1,8 @@
+scripts:
+  setup: |
+    # Clone the GitHub wiki (project spec) into ./wiki
+    if [ ! -d wiki/.git ]; then
+      git clone https://github.com/dirkpeter/watch-bucketlist.wiki.git wiki
+    else
+      git -C wiki pull --ff-only
+    fi

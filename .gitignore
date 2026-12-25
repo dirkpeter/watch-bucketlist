@@ -1,0 +1,10 @@
+/wiki/
+.DS_Store
+.claude/wiki-pages.md
+/vendor/
+/node_modules/
+/dist/
+/config.php
+/data/
+/setup-token.php
+/public/_private/
