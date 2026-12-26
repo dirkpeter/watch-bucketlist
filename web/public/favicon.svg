@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Placeholder until the design session delivers the icon: a small TV screen. -->
-  <rect width="64" height="64" rx="14" fill="#14121f"/>
-  <rect x="10" y="16" width="44" height="32" rx="8" fill="none" stroke="#ffb347" stroke-width="4"/>
-  <path d="M24 8l8 8 8-8" fill="none" stroke="#ffb347" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M18 28h28M18 36h20" stroke="#5ee7df" stroke-width="3" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><clipPath id="b0"><rect x="100" y="300" width="824" height="564"/></clipPath><clipPath id="sc"><path d="M252 372 Q512 340 772 372 Q796 570 772 768 Q512 800 252 768 Q228 570 252 372Z"/></clipPath><filter id="gl" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="30"/></filter></defs><g transform="translate(0.0 0.0) scale(1.0)"><rect x="150" y="270" width="724" height="600" rx="120" fill="#2A2131"/><path d="M252 372 Q512 340 772 372 Q796 570 772 768 Q512 800 252 768 Q228 570 252 372Z" fill="#F3E9D2"/><g clip-path="url(#sc)"><g clip-path="url(#b0)"><path transform="translate(341.2 748)" d="M37 -344H315V-261.5H147.5V-202.5H291.5V-123.5H147.5V0H37Z" fill="#231A29"/></g></g><path d="M512 270 L350 118 M512 270 L690 96" stroke="#FF5C9A" stroke-width="54" stroke-linecap="round" fill="none"/><rect x="150" y="270" width="724" height="600" rx="120" fill="none" stroke="#FF5C9A" stroke-width="54"/><path d="M300 886v34M724 886v34" stroke="#FF5C9A" stroke-width="54" stroke-linecap="round"/></g></svg>
