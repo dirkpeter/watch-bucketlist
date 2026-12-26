@@ -23,7 +23,7 @@ final class Installer
     // request runs it (and gets nothing) instead of nginx serving the text.
     public const string TOKEN_FILE = 'setup-token.php';
     public const int MIN_PASSWORD_LENGTH = Users::MIN_PASSWORD_LENGTH;
-    public const string FIRST_LIST_NAME = 'Unsere Liste';
+    public const string FIRST_LIST_NAME = 'Unsere Watchlist';
 
     /** @var list<string> */
     public const array REQUIRED_EXTENSIONS = ['pdo_mysql', 'openssl', 'mbstring', 'curl'];

@@ -24,7 +24,7 @@ export function App() {
   return (
     <main class="placeholder">
       <h1 class="placeholder__title">Flimmer</h1>
-      <p class="placeholder__lead">Hier entsteht eure gemeinsame Merkliste für Filme und Serien.</p>
+      <p class="placeholder__lead">Hier entsteht eure gemeinsame Watchlist für Filme und Serien.</p>
       <p class="placeholder__status" role="status">
         {error ?? (health ? statusText(health) : 'Verbinde mit dem Server …')}
       </p>

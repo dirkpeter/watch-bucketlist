@@ -129,7 +129,7 @@ return [
         assert_true(password_verify('lang-genug-12345', $hash), 'password hash does not match');
         // The first user is the admin and owner of the first list.
         $member = $pdo->query("SELECT u.is_admin, l.name, m.role FROM flimmer_users u JOIN flimmer_list_members m ON m.user_id = u.id JOIN flimmer_lists l ON l.id = m.list_id WHERE u.username = 'dirk'")->fetch(PDO::FETCH_ASSOC);
-        assert_same(['is_admin' => 1, 'name' => 'Unsere Liste', 'role' => 'owner'], $member);
+        assert_same(['is_admin' => 1, 'name' => 'Unsere Watchlist', 'role' => 'owner'], $member);
 
         assert_true($installer->isInstalled());
         assert_throws(RuntimeException::class, fn () => $installer->install($input, 'https://flimmer.example'));

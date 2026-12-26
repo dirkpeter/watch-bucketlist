@@ -36,7 +36,7 @@ final class TestClient
         (new Migrator($pdo, Paths::detect()->migrations()))->migrate();
         $this->db = new Db($pdo);
         $userId = $this->db->insert('flimmer_users', ['username' => 'dirk', 'password_hash' => Users::hash(self::PASSWORD), 'is_admin' => 1]);
-        $listId = $this->db->insert('flimmer_lists', ['name' => 'Unsere Liste', 'created_by' => $userId]);
+        $listId = $this->db->insert('flimmer_lists', ['name' => 'Unsere Watchlist', 'created_by' => $userId]);
         $this->db->insert('flimmer_list_members', ['list_id' => $listId, 'user_id' => $userId, 'role' => 'owner']);
         $this->api = new Api(Paths::detect(), AppConfig::fromArray(['db' => []] + $config), $this->db, fn (): int => $this->now);
     }
